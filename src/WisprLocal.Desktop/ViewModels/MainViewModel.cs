@@ -21,9 +21,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly SettingsStore _settingsStore = new();
     private readonly AudioRecorderService _audioRecorder = new();
     private readonly TextInjectorService _textInjector = new();
+    private readonly AppUpdateService _updateService = new();
 
     private AppSettings _settings;
     private string? _lastForegroundProcess;
+    private AppUpdateInfo? _availableUpdate;
 
     public event Action<string, string>? StatusPillRequested;
     public event Action<string, string>? StatusPillFlashRequested;
@@ -74,6 +76,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private string _lastTranscript = string.Empty;
 
+    [ObservableProperty]
+    private bool _isUpdateAvailable;
+
+    [ObservableProperty]
+    private bool _isDownloadingUpdate;
+
+    [ObservableProperty]
+    private double _updateDownloadProgress;
+
+    [ObservableProperty]
+    private string _updateBannerText = string.Empty;
+
+    public string CurrentVersionDisplay => AppUpdateService.CurrentVersionDisplay;
+    public string UpdateButtonText => IsDownloadingUpdate ? "Downloading..." : "Update Now";
     public string RecordButtonText => IsRecording ? "Stop Dictation" : "Start Dictation";
 
     public MainViewModel()
@@ -120,6 +136,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(RecordButtonText));
 
+    partial void OnIsDownloadingUpdateChanged(bool value) => OnPropertyChanged(nameof(UpdateButtonText));
+
     partial void OnSearchQueryChanged(string value) => _ = RefreshHistoryAsync();
 
     public async Task InitializeAsync()
@@ -135,6 +153,56 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         else
         {
             StatusText = $"Download '{SelectedModel.FileName}' ({SelectedModel.SizeLabel}) to start dictating.";
+        }
+
+        // Check GitHub Releases in the background without blocking app startup.
+        _ = CheckForUpdatesAsync();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            var update = await _updateService.CheckForUpdateAsync();
+            if (update is null)
+            {
+                return;
+            }
+
+            _availableUpdate = update;
+            UpdateBannerText = $"WisprLocal {update.TagName} is available — your model, hotkey & history will be kept.";
+            IsUpdateAvailable = true;
+        }
+        catch
+        {
+            // Silently ignore offline / rate-limit errors during background update check.
+        }
+    }
+
+    [RelayCommand]
+    private async Task InstallUpdateAsync()
+    {
+        if (_availableUpdate is null || IsDownloadingUpdate)
+        {
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        UpdateDownloadProgress = 0;
+        StatusText = $"Downloading update {_availableUpdate.TagName}...";
+
+        try
+        {
+            var progress = new Progress<double>(p => UpdateDownloadProgress = p);
+            var installerPath = await _updateService.DownloadInstallerAsync(_availableUpdate, progress);
+            StatusText = "Installing update and restarting...";
+            AppUpdateService.LaunchInstallerAndExit(installerPath);
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Update failed: {ex.Message}";
+            IsDownloadingUpdate = false;
         }
     }
 

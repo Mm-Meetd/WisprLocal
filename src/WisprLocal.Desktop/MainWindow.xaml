@@ -76,14 +76,57 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- Update Available Banner -->
+        <Border Grid.Row="0"
+                Background="#1E1B4B"
+                BorderBrush="#4F46E5"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="14,10"
+                Margin="0,0,0,12"
+                Visibility="{Binding IsUpdateAvailable, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding UpdateBannerText}"
+                               Foreground="#E0E7FF"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap" />
+                    <ProgressBar Value="{Binding UpdateDownloadProgress}"
+                                 Maximum="100"
+                                 Height="5"
+                                 Margin="0,8,0,0"
+                                 Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Content="{Binding UpdateButtonText}"
+                        Command="{Binding InstallUpdateCommand}"
+                        Style="{StaticResource PrimaryButton}"
+                        VerticalAlignment="Center"
+                        MinWidth="112" />
+            </Grid>
+        </Border>
+
         <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,16">
+        <Grid Grid.Row="1" Margin="0,0,0,16">
             <StackPanel>
-                <TextBlock Text="WisprLocal" FontSize="24" FontWeight="Bold" Foreground="#F8FAFC" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="WisprLocal" FontSize="24" FontWeight="Bold" Foreground="#F8FAFC" />
+                    <TextBlock Text="{Binding CurrentVersionDisplay}"
+                               FontSize="12"
+                               Foreground="#64748B"
+                               VerticalAlignment="Bottom"
+                               Margin="8,0,0,4" />
+                </StackPanel>
                 <TextBlock Text="Private, local-first voice dictation powered by Whisper.net"
                            FontSize="12.5" Foreground="#94A3B8" Margin="0,2,0,0" />
             </StackPanel>
@@ -109,7 +152,7 @@
         </Grid>
 
         <!-- Setup / Settings Card -->
-        <Border Grid.Row="1" Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,0,0,16">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.4*" />
@@ -168,7 +211,7 @@
         </Border>
 
         <!-- History Card -->
-        <Border Grid.Row="2" Style="{StaticResource CardStyle}">
+        <Border Grid.Row="3" Style="{StaticResource CardStyle}">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -247,7 +290,7 @@
         </Border>
 
         <!-- Status Bar -->
-        <TextBlock Grid.Row="3"
+        <TextBlock Grid.Row="4"
                    Text="{Binding StatusText}"
                    Foreground="#94A3B8"
                    FontSize="12"
