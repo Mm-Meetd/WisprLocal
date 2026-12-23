@@ -80,6 +80,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _isUpdateAvailable;
 
     [ObservableProperty]
+    private bool _isCheckingForUpdates;
+
+    [ObservableProperty]
     private bool _isDownloadingUpdate;
 
     [ObservableProperty]
@@ -156,26 +159,56 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         // Check GitHub Releases in the background without blocking app startup.
-        _ = CheckForUpdatesAsync();
+        _ = CheckForUpdatesAsync(isManual: false);
     }
 
-    private async Task CheckForUpdatesAsync()
+    [RelayCommand]
+    private Task CheckForUpdatesManuallyAsync() => CheckForUpdatesAsync(isManual: true);
+
+    private async Task CheckForUpdatesAsync(bool isManual)
     {
+        if (IsCheckingForUpdates || IsDownloadingUpdate)
+        {
+            return;
+        }
+
+        IsCheckingForUpdates = true;
+        if (isManual)
+        {
+            StatusText = "Checking for updates...";
+        }
+
         try
         {
             var update = await _updateService.CheckForUpdateAsync();
             if (update is null)
             {
+                if (isManual)
+                {
+                    StatusText = $"You're on the latest version ({CurrentVersionDisplay}).";
+                }
+
                 return;
             }
 
             _availableUpdate = update;
             UpdateBannerText = $"WisprLocal {update.TagName} is available — your model, hotkey & history will be kept.";
             IsUpdateAvailable = true;
+            if (isManual)
+            {
+                StatusText = $"Update {update.TagName} is available. Click 'Update Now' to install.";
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Silently ignore offline / rate-limit errors during background update check.
+            if (isManual)
+            {
+                StatusText = $"Could not check for updates: {ex.Message}";
+            }
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
         }
     }
 
