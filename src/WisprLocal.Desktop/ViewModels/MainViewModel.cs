@@ -209,7 +209,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             await EnsureModelLoadedAsync();
             _lastForegroundProcess = _textInjector.GetForegroundProcessName();
-            _audioRecorder.Start(SelectedDevice?.DeviceNumber ?? 0);
+            _audioRecorder.Start(SelectedDevice);
             IsRecording = true;
             var keyName = SelectedHotkey.DisplayName.Replace(" (Hold)", string.Empty);
             StatusText = $"Listening... Release {keyName} to stop and transcribe.";
