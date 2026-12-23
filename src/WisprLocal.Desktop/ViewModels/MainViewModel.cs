@@ -26,6 +26,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private AppSettings _settings;
     private string? _lastForegroundProcess;
     private AppUpdateInfo? _availableUpdate;
+    private CancellationTokenSource? _updateLoopCts;
 
     public event Action<string, string>? StatusPillRequested;
     public event Action<string, string>? StatusPillFlashRequested;
@@ -158,8 +159,38 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             StatusText = $"Download '{SelectedModel.FileName}' ({SelectedModel.SizeLabel}) to start dictating.";
         }
 
-        // Check GitHub Releases in the background without blocking app startup.
+        // Check GitHub Releases in the background on startup and periodically every 2 hours.
         _ = CheckForUpdatesAsync(isManual: false);
+        StartPeriodicUpdateChecks();
+    }
+
+    private void StartPeriodicUpdateChecks()
+    {
+        _updateLoopCts?.Cancel();
+        _updateLoopCts?.Dispose();
+        _updateLoopCts = new CancellationTokenSource();
+        var token = _updateLoopCts.Token;
+
+        _ = RunPeriodicUpdateLoopAsync(token);
+    }
+
+    private async Task RunPeriodicUpdateLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(12));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (!IsUpdateAvailable && !IsDownloadingUpdate)
+                {
+                    await CheckForUpdatesAsync(isManual: false);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
     }
 
     [RelayCommand]
@@ -449,6 +480,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_updateLoopCts is not null)
+        {
+            await _updateLoopCts.CancelAsync();
+            _updateLoopCts.Dispose();
+            _updateLoopCts = null;
+        }
+
         _audioRecorder.Dispose();
         await _transcriptionEngine.DisposeAsync();
     }
