@@ -3,6 +3,7 @@ bin/
 obj/
 publish/
 Releases/
+installer/Output/
 *.user
 *.suo
 *.cache

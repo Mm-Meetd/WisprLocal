@@ -36,7 +36,9 @@ jobs:
             Write-Error "Invalid version tag '$tag'. Use format like v0.1.0."
             exit 1
           }
+          $cleanVersion = $tag.TrimStart('v')
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          "clean=$cleanVersion" >> $env:GITHUB_OUTPUT
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -59,13 +61,28 @@ jobs:
           -r win-x64
           --self-contained true
           -p:PublishSingleFile=false
+          -p:Version=${{ steps.version.outputs.clean }}
           -o publish/win-x64
 
-      - name: Zip release artifact
+      - name: Build Windows Installer (Inno Setup)
         shell: pwsh
         run: |
-          $tag = "${{ steps.version.outputs.tag }}"
-          Compress-Archive -Path publish/win-x64/* -DestinationPath "WisprLocal-$tag-win-x64.zip" -Force
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $isccPath = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              $isccPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            }
+          } else {
+            $isccPath = $iscc.Source
+          }
+
+          $sourceDir = (Resolve-Path "publish/win-x64").Path
+          $cleanVersion = "${{ steps.version.outputs.clean }}"
+          & $isccPath "/DMyAppVersion=$cleanVersion" "/DSourceDir=$sourceDir" "installer\WisprLocal.iss"
 
       - name: Upload GitHub Release
         uses: softprops/action-gh-release@v2
@@ -73,4 +90,4 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: WisprLocal ${{ steps.version.outputs.tag }}
           generate_release_notes: true
-          files: WisprLocal-${{ steps.version.outputs.tag }}-win-x64.zip
+          files: installer/Output/WisprLocal-v${{ steps.version.outputs.clean }}-Setup.exe
