@@ -6,8 +6,8 @@
   #define SourceDir "..\publish\win-x64"
 #endif
 
-#define MyAppName "WisprLocal"
-#define MyAppPublisher "WisprLocal"
+#define MyAppName "Speaklet"
+#define MyAppPublisher "Speaklet"
 #define MyAppURL "https://github.com/Mm-Meetd/WisprLocal"
 #define MyAppExeName "WisprLocal.Desktop.exe"
 
@@ -25,7 +25,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=Output
-OutputBaseFilename=WisprLocal-v{#MyAppVersion}-Setup
+OutputBaseFilename=Speaklet-v{#MyAppVersion}-Setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

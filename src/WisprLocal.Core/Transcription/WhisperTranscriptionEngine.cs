@@ -47,6 +47,7 @@ public sealed class WhisperTranscriptionEngine : ITranscriptionEngine
     public async Task<string> TranscribeAsync(
         Stream wavStream,
         string language = "en",
+        string? initialPrompt = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(wavStream);
@@ -71,6 +72,11 @@ public sealed class WhisperTranscriptionEngine : ITranscriptionEngine
             if (!string.IsNullOrWhiteSpace(language))
             {
                 builder.WithLanguage(language);
+            }
+
+            if (!string.IsNullOrWhiteSpace(initialPrompt))
+            {
+                builder.WithPrompt(initialPrompt);
             }
 
             await using var processor = builder.Build();

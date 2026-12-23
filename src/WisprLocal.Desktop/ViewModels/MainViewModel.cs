@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
-using System.Windows;
+using WpfApplication = System.Windows.Application;
+using WpfClipboard = System.Windows.Clipboard;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WisprLocal.Core.Interfaces;
@@ -27,16 +28,25 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private string? _lastForegroundProcess;
     private AppUpdateInfo? _availableUpdate;
     private CancellationTokenSource? _updateLoopCts;
+    private bool _isRefreshingDevices;
 
     public event Action<string, string>? StatusPillRequested;
     public event Action<string, string>? StatusPillFlashRequested;
     public event Action? StatusPillHideRequested;
     public event Action<HotkeyOption>? HotkeyOptionChanged;
+    public event Action? BeginCustomHotkeyCaptureRequested;
+    public event Action? CancelCustomHotkeyCaptureRequested;
 
     public IReadOnlyList<WhisperModelInfo> AvailableModels => WhisperModelManager.AvailableModels;
-    public IReadOnlyList<HotkeyOption> HotkeyOptions => HotkeyOption.Presets;
+    public ObservableCollection<HotkeyOption> HotkeyOptions { get; } = [];
     public ObservableCollection<AudioInputDevice> InputDevices { get; } = [];
     public ObservableCollection<TranscriptionEntry> History { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HotkeyButtonText))]
+    private bool _isCapturingHotkey;
+
+    public string HotkeyButtonText => IsCapturingHotkey ? "Press keys..." : "Custom";
 
     [ObservableProperty]
     private WhisperModelInfo _selectedModel;
@@ -106,8 +116,64 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _restoreClipboard = _settings.RestoreClipboard;
         _selectedModel = AvailableModels.FirstOrDefault(m => m.FileName == _settings.ModelFileName)
             ?? AvailableModels[1];
-        _selectedHotkey = HotkeyOption.FromId(_settings.Hotkey);
+        foreach (var preset in HotkeyOption.Presets)
+        {
+            HotkeyOptions.Add(preset);
+        }
+
+        var loadedHotkey = HotkeyOption.FromId(_settings.Hotkey);
+        if (!HotkeyOptions.Any(h => string.Equals(h.Id, loadedHotkey.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            HotkeyOptions.Add(loadedHotkey);
+        }
+
+        _selectedHotkey = loadedHotkey;
         _isModelDownloaded = _modelManager.IsModelDownloaded(_selectedModel.FileName);
+    }
+
+    [RelayCommand]
+    private void ToggleCustomHotkeyCapture()
+    {
+        if (IsCapturingHotkey)
+        {
+            IsCapturingHotkey = false;
+            CancelCustomHotkeyCaptureRequested?.Invoke();
+            StatusText = "Custom hotkey capture cancelled.";
+            return;
+        }
+
+        IsCapturingHotkey = true;
+        StatusText = "Press and hold your desired key or combination (up to 3 keys), then release. Press Esc to cancel.";
+        BeginCustomHotkeyCaptureRequested?.Invoke();
+    }
+
+    public void ApplyCapturedCustomHotkey(HotkeyOption customOption)
+    {
+        IsCapturingHotkey = false;
+
+        // Replace any previous custom entry so the dropdown stays clean.
+        var existingCustom = HotkeyOptions.FirstOrDefault(h => h.Id.StartsWith("Custom:", StringComparison.OrdinalIgnoreCase));
+        if (existingCustom is not null && !string.Equals(existingCustom.Id, customOption.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            HotkeyOptions.Remove(existingCustom);
+        }
+
+        var match = HotkeyOptions.FirstOrDefault(h => string.Equals(h.Id, customOption.Id, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            HotkeyOptions.Add(customOption);
+            match = customOption;
+        }
+
+        SelectedHotkey = match;
+        var keyName = match.DisplayName.Replace(" (Hold)", string.Empty);
+        StatusText = $"Custom hotkey saved: hold {keyName} to talk, release to transcribe.";
+    }
+
+    public void OnCustomHotkeyCaptureCancelled()
+    {
+        IsCapturingHotkey = false;
+        StatusText = "Custom hotkey capture cancelled.";
     }
 
     partial void OnSelectedHotkeyChanged(HotkeyOption value)
@@ -126,6 +192,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         IsModelDownloaded = _modelManager.IsModelDownloaded(value.FileName);
         _settings.ModelFileName = value.FileName;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnSelectedDeviceChanged(AudioInputDevice? value)
+    {
+        if (_isRefreshingDevices || value is null)
+        {
+            return;
+        }
+
+        _settings.MicrophoneDeviceId = value.DeviceId;
+        _settings.MicrophoneDeviceName = value.Name;
         _settingsStore.Save(_settings);
     }
 
@@ -226,7 +304,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             _availableUpdate = update;
-            UpdateBannerText = $"WisprLocal {update.TagName} is available — your model, hotkey & history will be kept.";
+            UpdateBannerText = $"Speaklet {update.TagName} is available — your model, hotkey & history will be kept.";
             IsUpdateAvailable = true;
             if (isManual)
             {
@@ -264,7 +342,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             var installerPath = await _updateService.DownloadInstallerAsync(_availableUpdate, progress);
             StatusText = "Installing update and restarting...";
             AppUpdateService.LaunchInstallerAndExit(installerPath);
-            Application.Current.Shutdown();
+            if (WpfApplication.Current.MainWindow is MainWindow mainWindow)
+            {
+                mainWindow.PrepareForShutdown();
+            }
+
+            WpfApplication.Current.Shutdown();
         }
         catch (Exception ex)
         {
@@ -275,13 +358,34 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void RefreshDevices()
     {
-        InputDevices.Clear();
-        foreach (var device in AudioRecorderService.GetInputDevices())
+        _isRefreshingDevices = true;
+        try
         {
-            InputDevices.Add(device);
-        }
+            InputDevices.Clear();
+            foreach (var device in AudioRecorderService.GetInputDevices())
+            {
+                InputDevices.Add(device);
+            }
 
-        SelectedDevice = InputDevices.FirstOrDefault();
+            AudioInputDevice? restored = null;
+            if (!string.IsNullOrWhiteSpace(_settings.MicrophoneDeviceId))
+            {
+                restored = InputDevices.FirstOrDefault(
+                    d => string.Equals(d.DeviceId, _settings.MicrophoneDeviceId, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (restored is null && !string.IsNullOrWhiteSpace(_settings.MicrophoneDeviceName))
+            {
+                restored = InputDevices.FirstOrDefault(
+                    d => string.Equals(d.Name, _settings.MicrophoneDeviceName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            SelectedDevice = restored ?? InputDevices.FirstOrDefault();
+        }
+        finally
+        {
+            _isRefreshingDevices = false;
+        }
     }
 
     [RelayCommand]
@@ -387,7 +491,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             try
             {
-                var rawText = await _transcriptionEngine.TranscribeAsync(wavStream, _settings.Language);
+                var rawText = await _transcriptionEngine.TranscribeAsync(
+                    wavStream,
+                    SelectedModel.Language,
+                    SelectedModel.InitialPrompt);
                 var cleanedText = await _postProcessor.ProcessAsync(rawText, new PostProcessOptions());
 
                 if (string.IsNullOrWhiteSpace(cleanedText))
@@ -411,7 +518,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 }
                 else
                 {
-                    Clipboard.SetText(cleanedText);
+                    WpfClipboard.SetText(cleanedText);
                     StatusText = "Transcribed and copied to clipboard.";
                     StatusPillFlashRequested?.Invoke("Copied", "#10B981");
                 }
@@ -449,7 +556,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         try
         {
-            Clipboard.SetText(entry.CleanedText);
+            WpfClipboard.SetText(entry.CleanedText);
             StatusText = "Copied transcript to clipboard.";
         }
         catch (Exception ex)

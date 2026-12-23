@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="WisprLocal — Local Voice Dictation"
+        Title="Speaklet — Local Voice Dictation"
         Icon="pack://application:,,,/Assets/app-logo.ico"
         Height="720" Width="980"
         MinHeight="600" MinWidth="820"
@@ -456,7 +456,7 @@
                        RenderOptions.BitmapScalingMode="HighQuality" />
                 <StackPanel VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="WisprLocal"
+                        <TextBlock Text="Speaklet"
                                    FontSize="24"
                                    FontWeight="Bold"
                                    Foreground="#0F172A" />
@@ -526,11 +526,11 @@
                 <!-- Row 1: Model, Microphone, Hotkey -->
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="1.45*" />
-                        <ColumnDefinition Width="18" />
+                        <ColumnDefinition Width="1.35*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="1.05*" />
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="1.15*" />
-                        <ColumnDefinition Width="18" />
-                        <ColumnDefinition Width="0.95*" />
                     </Grid.ColumnDefinitions>
 
                     <!-- Whisper Model -->
@@ -585,10 +585,25 @@
                                    FontWeight="SemiBold"
                                    Foreground="#64748B"
                                    Margin="2,0,0,7" />
-                        <ComboBox Style="{StaticResource ModernComboBox}"
-                                  ItemsSource="{Binding HotkeyOptions}"
-                                  SelectedItem="{Binding SelectedHotkey}"
-                                  DisplayMemberPath="DisplayName" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0"
+                                      Style="{StaticResource ModernComboBox}"
+                                      ItemsSource="{Binding HotkeyOptions}"
+                                      SelectedItem="{Binding SelectedHotkey}"
+                                      DisplayMemberPath="DisplayName" />
+                            <Button Grid.Column="2"
+                                    Content="{Binding HotkeyButtonText}"
+                                    Command="{Binding ToggleCustomHotkeyCaptureCommand}"
+                                    Style="{StaticResource SecondaryButton}"
+                                    Height="38"
+                                    Padding="10,0"
+                                    ToolTip="Record any custom key or combination (up to 3 keys)" />
+                        </Grid>
                         <TextBlock Text="Hold to talk • Release to paste"
                                    FontSize="11"
                                    Foreground="#94A3B8"

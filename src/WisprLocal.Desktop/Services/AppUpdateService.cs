@@ -169,7 +169,7 @@ public sealed class AppUpdateService
         {
             Timeout = TimeSpan.FromMinutes(10)
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WisprLocal-Desktop-Updater/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Speaklet-Desktop-Updater/1.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }

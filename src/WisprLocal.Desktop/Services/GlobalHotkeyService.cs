@@ -1,10 +1,13 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Windows.Input;
 
 namespace WisprLocal.Desktop.Services;
 
 public sealed record HotkeyOption(string Id, string DisplayName, int[] RequiredVirtualKeys, bool SuppressTriggerKey = false)
 {
+    private const string CustomPrefix = "Custom:";
+
     public override string ToString() => DisplayName;
 
     public static IReadOnlyList<HotkeyOption> Presets { get; } =
@@ -19,13 +22,100 @@ public sealed record HotkeyOption(string Id, string DisplayName, int[] RequiredV
         new("F9", "F9 (Hold)", [0x78], SuppressTriggerKey: true)
     ];
 
-    public static HotkeyOption FromId(string? id) =>
-        Presets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
-        ?? Presets[0];
+    public static HotkeyOption FromId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return Presets[0];
+        }
+
+        var preset = Presets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (preset is not null)
+        {
+            return preset;
+        }
+
+        if (id.StartsWith(CustomPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = id[CustomPrefix.Length..].Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var vks = new List<int>();
+            foreach (var part in parts)
+            {
+                if (int.TryParse(part, out var vk) && vk is > 0 and < 256)
+                {
+                    vks.Add(vk);
+                }
+            }
+
+            if (vks.Count > 0)
+            {
+                return BuildCustom(vks);
+            }
+        }
+
+        return Presets[0];
+    }
+
+    public static HotkeyOption BuildCustom(IReadOnlyCollection<int> virtualKeys)
+    {
+        var ordered = virtualKeys
+            .Distinct()
+            .OrderBy(ModifierSortOrder)
+            .ThenBy(k => k)
+            .Take(3)
+            .ToArray();
+
+        if (ordered.Length == 0)
+        {
+            return Presets[0];
+        }
+
+        var id = CustomPrefix + string.Join('+', ordered);
+        var label = string.Join(" + ", ordered.Select(GetKeyDisplayName)) + " (Hold)";
+        var hasNonModifier = ordered.Any(k => !IsModifierKey(k));
+        return new HotkeyOption(id, label, ordered, SuppressTriggerKey: hasNonModifier);
+    }
+
+    public static string GetKeyDisplayName(int vk) => vk switch
+    {
+        0xA2 => "Left Ctrl",
+        0xA3 => "Right Ctrl",
+        0x11 => "Ctrl",
+        0xA0 => "Left Shift",
+        0xA1 => "Right Shift",
+        0x10 => "Shift",
+        0xA4 => "Left Alt",
+        0xA5 => "Right Alt",
+        0x12 => "Alt",
+        0x5B => "Left Win",
+        0x5C => "Right Win",
+        0x20 => "Space",
+        0x14 => "Caps Lock",
+        0x09 => "Tab",
+        0xC0 => "`",
+        _ => FormatKeyEnum(vk)
+    };
+
+    private static string FormatKeyEnum(int vk)
+    {
+        var key = KeyInterop.KeyFromVirtualKey(vk);
+        return key == Key.None ? $"Key {vk}" : key.ToString();
+    }
+
+    private static bool IsModifierKey(int vk) => vk is 0x10 or 0x11 or 0x12 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C;
+
+    private static int ModifierSortOrder(int vk) => vk switch
+    {
+        0x11 or 0xA2 or 0xA3 => 0,
+        0x10 or 0xA0 or 0xA1 => 1,
+        0x12 or 0xA4 or 0xA5 => 2,
+        0x5B or 0x5C => 3,
+        _ => 10
+    };
 }
 
 /// <summary>
-/// Push-to-talk global keyboard hook (WH_KEYBOARD_LL).
+/// Push-to-talk global keyboard hook (WH_KEYBOARD_LL) with live custom key-capture support.
 /// Fires <see cref="HotkeyPressed"/> once when the key/chord goes down,
 /// and <see cref="HotkeyReleased"/> once when any key in the chord is released.
 /// </summary>
@@ -37,6 +127,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private const int WmSysKeyDown = 0x0104;
     private const int WmSysKeyUp = 0x0105;
 
+    private const int VkEscape = 0x1B;
     private const int VkLControl = 0xA2;
     private const int VkRControl = 0xA3;
     private const int VkLShift = 0xA0;
@@ -48,14 +139,19 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private readonly LowLevelKeyboardProc _proc;
     private readonly HashSet<int> _pressedKeys = [];
+    private readonly HashSet<int> _capturedKeys = [];
     private nint _hookId = nint.Zero;
     private HotkeyOption _currentOption = HotkeyOption.Presets[0];
     private bool _isChordActive;
+    private bool _isCapturing;
 
     public event EventHandler? HotkeyPressed;
     public event EventHandler? HotkeyReleased;
+    public event EventHandler<HotkeyOption>? CustomHotkeyCaptured;
+    public event EventHandler? CaptureCancelled;
 
     public bool IsRegistered => _hookId != nint.Zero;
+    public bool IsCapturing => _isCapturing;
     public HotkeyOption CurrentOption => _currentOption;
 
     public GlobalHotkeyService()
@@ -70,7 +166,9 @@ public sealed class GlobalHotkeyService : IDisposable
         Unregister();
         _currentOption = option;
         _pressedKeys.Clear();
+        _capturedKeys.Clear();
         _isChordActive = false;
+        _isCapturing = false;
 
         using var curProcess = Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule;
@@ -78,6 +176,27 @@ public sealed class GlobalHotkeyService : IDisposable
 
         _hookId = SetWindowsHookEx(WhKeyboardLl, _proc, moduleHandle, 0);
         return _hookId != nint.Zero;
+    }
+
+    public void BeginCapture()
+    {
+        _capturedKeys.Clear();
+        _pressedKeys.Clear();
+        _isChordActive = false;
+        _isCapturing = true;
+    }
+
+    public void CancelCapture()
+    {
+        if (!_isCapturing)
+        {
+            return;
+        }
+
+        _isCapturing = false;
+        _capturedKeys.Clear();
+        _pressedKeys.Clear();
+        CaptureCancelled?.Invoke(this, EventArgs.Empty);
     }
 
     public void Unregister()
@@ -89,7 +208,9 @@ public sealed class GlobalHotkeyService : IDisposable
         }
 
         _pressedKeys.Clear();
+        _capturedKeys.Clear();
         _isChordActive = false;
+        _isCapturing = false;
     }
 
     private nint HookCallback(int nCode, nint wParam, nint lParam)
@@ -103,6 +224,12 @@ public sealed class GlobalHotkeyService : IDisposable
             if (isKeyDown || isKeyUp)
             {
                 var vkCode = Marshal.ReadInt32(lParam);
+
+                if (_isCapturing)
+                {
+                    return HandleCaptureKey(vkCode, isKeyDown);
+                }
+
                 var normalizedVk = NormalizeKey(vkCode, _currentOption.RequiredVirtualKeys);
                 var suppress = false;
 
@@ -121,7 +248,6 @@ public sealed class GlobalHotkeyService : IDisposable
                              _currentOption.SuppressTriggerKey &&
                              normalizedVk == _currentOption.RequiredVirtualKeys[^1])
                     {
-                        // Swallow OS key-repeat while holding the trigger key.
                         suppress = true;
                     }
                 }
@@ -148,9 +274,43 @@ public sealed class GlobalHotkeyService : IDisposable
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
+    private nint HandleCaptureKey(int vkCode, bool isKeyDown)
+    {
+        if (isKeyDown)
+        {
+            if (vkCode == VkEscape)
+            {
+                CancelCapture();
+                return 1;
+            }
+
+            if (_capturedKeys.Count < 3)
+            {
+                _capturedKeys.Add(vkCode);
+            }
+
+            _pressedKeys.Add(vkCode);
+            return 1;
+        }
+
+        _pressedKeys.Remove(vkCode);
+
+        // Finalize once the user releases all keys they held for the custom shortcut.
+        if (_capturedKeys.Count > 0 && _pressedKeys.Count == 0)
+        {
+            var option = HotkeyOption.BuildCustom(_capturedKeys);
+            _capturedKeys.Clear();
+            _isCapturing = false;
+            _currentOption = option;
+            CustomHotkeyCaptured?.Invoke(this, option);
+        }
+
+        return 1;
+    }
+
     /// <summary>
-    /// Allows either left or right Ctrl/Shift/Alt/Win when the chord specifies a generic left modifier,
-    /// while keeping RightAlt / RightCtrl exact.
+    /// Allows either left or right Ctrl/Shift/Alt/Win when a preset specifies a generic left modifier,
+    /// while keeping exact keys (like RightAlt, RightCtrl, or custom keys) exact.
     /// </summary>
     private static int NormalizeKey(int vkCode, int[] requiredKeys)
     {

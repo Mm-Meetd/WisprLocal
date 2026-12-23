@@ -1,4 +1,4 @@
-# WisprLocal
+# Speaklet
 
 A local-first voice dictation app built with **.NET (C#)** — private speech-to-text on your own hardware with no required cloud hosting or VPN.
 

@@ -29,6 +29,8 @@ public sealed class AppSettings
     public string Language { get; set; } = "en";
     public bool AutoPaste { get; set; } = true;
     public bool RestoreClipboard { get; set; } = true;
+    public string? MicrophoneDeviceId { get; set; }
+    public string? MicrophoneDeviceName { get; set; }
     public bool EnableLanSync { get; set; } = false;
     public int LanSyncPort { get; set; } = 8765;
 }

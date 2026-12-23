@@ -1,6 +1,12 @@
 namespace WisprLocal.Core.Models;
 
-public sealed record WhisperModelInfo(string FileName, string DisplayName, string SizeLabel, string DownloadUrl)
+public sealed record WhisperModelInfo(
+    string FileName,
+    string DisplayName,
+    string SizeLabel,
+    string DownloadUrl,
+    string Language = "en",
+    string? InitialPrompt = null)
 {
     public override string ToString() => DisplayName;
 }
@@ -30,7 +36,21 @@ public sealed class WhisperModelManager
             "ggml-small.en-q5_1.bin",
             "Small English (Q5_1) — Best CPU Accuracy",
             "~190 MB",
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin")
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin"),
+        new(
+            "ggml-base-q5_1.bin",
+            "Hinglish / Hindi (Base Multilingual, Q5_1) — Faster",
+            "~60 MB",
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+            Language: "auto",
+            InitialPrompt: "Hinglish conversation written in Roman English script. Example: kal meeting 3 baje rakhte hain, ok done."),
+        new(
+            "ggml-small-q5_1.bin",
+            "Hinglish / Hindi (Small Multilingual, Q5_1) — Higher Accuracy",
+            "~190 MB",
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+            Language: "auto",
+            InitialPrompt: "Hinglish conversation written in Roman English script. Example: kal meeting 3 baje rakhte hain, ok done.")
     ];
 
     public string ModelsDirectory { get; }

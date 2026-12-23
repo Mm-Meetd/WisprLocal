@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Windows;
+using WpfClipboard = System.Windows.Clipboard;
 
 namespace WisprLocal.Desktop.Services;
 
@@ -64,9 +64,9 @@ public sealed class TextInjectorService
         {
             try
             {
-                if (Clipboard.ContainsText())
+                if (WpfClipboard.ContainsText())
                 {
-                    previousClipboardText = Clipboard.GetText();
+                    previousClipboardText = WpfClipboard.GetText();
                     hadText = true;
                 }
             }
@@ -78,7 +78,7 @@ public sealed class TextInjectorService
 
         try
         {
-            Clipboard.SetText(text);
+            WpfClipboard.SetText(text);
         }
         catch
         {
@@ -97,7 +97,7 @@ public sealed class TextInjectorService
             await Task.Delay(260).ConfigureAwait(true);
             try
             {
-                Clipboard.SetText(previousClipboardText);
+                WpfClipboard.SetText(previousClipboardText);
             }
             catch
             {
