@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v0.1.0)'
+        required: true
+        type: string
+        default: 'v0.1.0'
 
 permissions:
   contents: write
@@ -16,6 +22,21 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "${{ inputs.version }}".Trim()
+          } else {
+            "${{ github.ref_name }}"
+          }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') {
+            Write-Error "Invalid version tag '$tag'. Use format like v0.1.0."
+            exit 1
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -43,12 +64,13 @@ jobs:
       - name: Zip release artifact
         shell: pwsh
         run: |
-          $version = if ("${{ github.ref_name }}" -match '^v') { "${{ github.ref_name }}" } else { "v0.0.0-dev" }
-          Compress-Archive -Path publish/win-x64/* -DestinationPath "WisprLocal-$version-win-x64.zip" -Force
+          $tag = "${{ steps.version.outputs.tag }}"
+          Compress-Archive -Path publish/win-x64/* -DestinationPath "WisprLocal-$tag-win-x64.zip" -Force
 
       - name: Upload GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: WisprLocal ${{ steps.version.outputs.tag }}
           generate_release_notes: true
-          files: WisprLocal-*-win-x64.zip
+          files: WisprLocal-${{ steps.version.outputs.tag }}-win-x64.zip
