@@ -48,7 +48,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private AudioInputDevice? _selectedDevice;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsModelMissing))]
     private bool _isModelDownloaded;
+
+    public bool IsModelMissing => !IsModelDownloaded;
 
     [ObservableProperty]
     private bool _isDownloadingModel;

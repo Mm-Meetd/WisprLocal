@@ -5,6 +5,8 @@ namespace WisprLocal.Desktop.Services;
 
 public sealed record HotkeyOption(string Id, string DisplayName, int[] RequiredVirtualKeys, bool SuppressTriggerKey = false)
 {
+    public override string ToString() => DisplayName;
+
     public static IReadOnlyList<HotkeyOption> Presets { get; } =
     [
         new("RightAlt", "Right Alt (Hold)", [0xA5], SuppressTriggerKey: false),

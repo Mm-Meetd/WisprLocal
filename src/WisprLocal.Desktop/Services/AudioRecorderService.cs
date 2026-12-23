@@ -6,7 +6,10 @@ using NAudio.Wave.SampleProviders;
 
 namespace WisprLocal.Desktop.Services;
 
-public sealed record AudioInputDevice(int DeviceNumber, string Name, string? DeviceId = null);
+public sealed record AudioInputDevice(int DeviceNumber, string Name, string? DeviceId = null)
+{
+    public override string ToString() => Name;
+}
 
 public sealed class AudioRecorderService : IDisposable
 {

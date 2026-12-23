@@ -1,6 +1,9 @@
 namespace WisprLocal.Core.Models;
 
-public sealed record WhisperModelInfo(string FileName, string DisplayName, string SizeLabel, string DownloadUrl);
+public sealed record WhisperModelInfo(string FileName, string DisplayName, string SizeLabel, string DownloadUrl)
+{
+    public override string ToString() => DisplayName;
+}
 
 public sealed class WhisperModelManager
 {

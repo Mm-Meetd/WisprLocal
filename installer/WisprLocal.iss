@@ -31,6 +31,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=yes
+SetupIconFile=..\src\WisprLocal.Desktop\Assets\app-logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
