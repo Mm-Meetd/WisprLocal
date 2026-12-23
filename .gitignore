@@ -1,0 +1,25 @@
+# .NET build artifacts
+bin/
+obj/
+publish/
+Releases/
+*.user
+*.suo
+*.cache
+.vs/
+
+# Downloaded Whisper / LLM models (keep repo tiny)
+models/*.bin
+models/*.gguf
+models/*.onnx
+
+# Local user data & databases
+*.db
+*.db-shm
+*.db-wal
+*.wav
+*.tmp
+
+# OS files
+Thumbs.db
+.DS_Store

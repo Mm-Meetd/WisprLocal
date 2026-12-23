@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WisprLocal.Shared/WisprLocal.Shared.csproj" />
+    <Project Path="src/WisprLocal.Core/WisprLocal.Core.csproj" />
+    <Project Path="src/WisprLocal.Desktop/WisprLocal.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WisprLocal.Core.Tests/WisprLocal.Core.Tests.csproj" />
+  </Folder>
+</Solution>

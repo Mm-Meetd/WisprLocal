@@ -1,0 +1,354 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using WisprLocal.Core.Interfaces;
+using WisprLocal.Core.Models;
+using WisprLocal.Core.Processing;
+using WisprLocal.Core.Storage;
+using WisprLocal.Core.Transcription;
+using WisprLocal.Desktop.Services;
+using WisprLocal.Shared.Models;
+
+namespace WisprLocal.Desktop.ViewModels;
+
+public partial class MainViewModel : ObservableObject, IAsyncDisposable
+{
+    private readonly WhisperModelManager _modelManager = new();
+    private readonly ITranscriptionEngine _transcriptionEngine = new WhisperTranscriptionEngine();
+    private readonly ITextPostProcessor _postProcessor = new RuleTextPostProcessor();
+    private readonly HistoryStore _historyStore = new();
+    private readonly SettingsStore _settingsStore = new();
+    private readonly AudioRecorderService _audioRecorder = new();
+    private readonly TextInjectorService _textInjector = new();
+
+    private AppSettings _settings;
+    private string? _lastForegroundProcess;
+
+    public event Action<string, string>? StatusPillRequested;
+    public event Action<string, string>? StatusPillFlashRequested;
+    public event Action? StatusPillHideRequested;
+    public event Action<HotkeyOption>? HotkeyOptionChanged;
+
+    public IReadOnlyList<WhisperModelInfo> AvailableModels => WhisperModelManager.AvailableModels;
+    public IReadOnlyList<HotkeyOption> HotkeyOptions => HotkeyOption.Presets;
+    public ObservableCollection<AudioInputDevice> InputDevices { get; } = [];
+    public ObservableCollection<TranscriptionEntry> History { get; } = [];
+
+    [ObservableProperty]
+    private WhisperModelInfo _selectedModel;
+
+    [ObservableProperty]
+    private HotkeyOption _selectedHotkey;
+
+    [ObservableProperty]
+    private AudioInputDevice? _selectedDevice;
+
+    [ObservableProperty]
+    private bool _isModelDownloaded;
+
+    [ObservableProperty]
+    private bool _isDownloadingModel;
+
+    [ObservableProperty]
+    private double _downloadProgress;
+
+    [ObservableProperty]
+    private bool _isRecording;
+
+    [ObservableProperty]
+    private bool _isTranscribing;
+
+    [ObservableProperty]
+    private bool _autoPaste;
+
+    [ObservableProperty]
+    private bool _restoreClipboard;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _statusText = "Initializing...";
+
+    [ObservableProperty]
+    private string _lastTranscript = string.Empty;
+
+    public string RecordButtonText => IsRecording ? "Stop Dictation" : "Start Dictation";
+
+    public MainViewModel()
+    {
+        _settings = _settingsStore.Load();
+        _autoPaste = _settings.AutoPaste;
+        _restoreClipboard = _settings.RestoreClipboard;
+        _selectedModel = AvailableModels.FirstOrDefault(m => m.FileName == _settings.ModelFileName)
+            ?? AvailableModels[1];
+        _selectedHotkey = HotkeyOption.FromId(_settings.Hotkey);
+        _isModelDownloaded = _modelManager.IsModelDownloaded(_selectedModel.FileName);
+    }
+
+    partial void OnSelectedHotkeyChanged(HotkeyOption value)
+    {
+        _settings.Hotkey = value.Id;
+        _settingsStore.Save(_settings);
+        HotkeyOptionChanged?.Invoke(value);
+
+        if (IsModelDownloaded && !IsRecording && !IsTranscribing)
+        {
+            StatusText = $"Ready — hold {value.DisplayName.Replace(" (Hold)", string.Empty)} to talk, release to transcribe.";
+        }
+    }
+
+    partial void OnSelectedModelChanged(WhisperModelInfo value)
+    {
+        IsModelDownloaded = _modelManager.IsModelDownloaded(value.FileName);
+        _settings.ModelFileName = value.FileName;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnAutoPasteChanged(bool value)
+    {
+        _settings.AutoPaste = value;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnRestoreClipboardChanged(bool value)
+    {
+        _settings.RestoreClipboard = value;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(RecordButtonText));
+
+    partial void OnSearchQueryChanged(string value) => _ = RefreshHistoryAsync();
+
+    public async Task InitializeAsync()
+    {
+        await _historyStore.InitializeAsync();
+        RefreshDevices();
+        await RefreshHistoryAsync();
+
+        if (IsModelDownloaded)
+        {
+            await EnsureModelLoadedAsync();
+        }
+        else
+        {
+            StatusText = $"Download '{SelectedModel.FileName}' ({SelectedModel.SizeLabel}) to start dictating.";
+        }
+    }
+
+    public void RefreshDevices()
+    {
+        InputDevices.Clear();
+        foreach (var device in AudioRecorderService.GetInputDevices())
+        {
+            InputDevices.Add(device);
+        }
+
+        SelectedDevice = InputDevices.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    private async Task DownloadModelAsync()
+    {
+        if (IsDownloadingModel)
+        {
+            return;
+        }
+
+        IsDownloadingModel = true;
+        DownloadProgress = 0;
+        StatusText = $"Downloading {SelectedModel.FileName}...";
+
+        try
+        {
+            var progress = new Progress<double>(p => DownloadProgress = p);
+            await _modelManager.DownloadModelAsync(SelectedModel.FileName, progress);
+            IsModelDownloaded = true;
+            await EnsureModelLoadedAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Download failed: {ex.Message}";
+        }
+        finally
+        {
+            IsDownloadingModel = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ToggleRecordingAsync()
+    {
+        if (IsRecording)
+        {
+            await StopRecordingAndTranscribeAsync();
+        }
+        else
+        {
+            await StartRecordingAsync();
+        }
+    }
+
+    public async Task StartRecordingAsync()
+    {
+        if (IsRecording || IsTranscribing)
+        {
+            return;
+        }
+
+        if (!IsModelDownloaded)
+        {
+            StatusText = "Please download a Whisper model first.";
+            StatusPillFlashRequested?.Invoke("No model downloaded", "#F59E0B");
+            return;
+        }
+
+        try
+        {
+            await EnsureModelLoadedAsync();
+            _lastForegroundProcess = _textInjector.GetForegroundProcessName();
+            _audioRecorder.Start(SelectedDevice?.DeviceNumber ?? 0);
+            IsRecording = true;
+            var keyName = SelectedHotkey.DisplayName.Replace(" (Hold)", string.Empty);
+            StatusText = $"Listening... Release {keyName} to stop and transcribe.";
+            StatusPillRequested?.Invoke("Listening...", "#EF4444");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Mic error: {ex.Message}";
+            StatusPillFlashRequested?.Invoke("Mic error", "#EF4444");
+        }
+    }
+
+    public async Task StopRecordingAndTranscribeAsync()
+    {
+        if (!IsRecording)
+        {
+            return;
+        }
+
+        await StopAndTranscribeAsync();
+    }
+
+    private async Task StopAndTranscribeAsync()
+    {
+        var (wavStream, durationMs, hasSpeech) = _audioRecorder.Stop();
+        IsRecording = false;
+
+        await using (wavStream)
+        {
+            if (!hasSpeech || durationMs < 250)
+            {
+                StatusText = "No speech detected.";
+                StatusPillFlashRequested?.Invoke("No speech detected", "#64748B");
+                return;
+            }
+
+            IsTranscribing = true;
+            StatusText = "Transcribing locally...";
+            StatusPillRequested?.Invoke("Transcribing...", "#3B82F6");
+
+            try
+            {
+                var rawText = await _transcriptionEngine.TranscribeAsync(wavStream, _settings.Language);
+                var cleanedText = await _postProcessor.ProcessAsync(rawText, new PostProcessOptions());
+
+                if (string.IsNullOrWhiteSpace(cleanedText))
+                {
+                    StatusText = "No speech recognized.";
+                    StatusPillFlashRequested?.Invoke("Nothing recognized", "#64748B");
+                    return;
+                }
+
+                LastTranscript = cleanedText;
+                await _historyStore.AddAsync(rawText, cleanedText, _lastForegroundProcess, durationMs);
+                await RefreshHistoryAsync();
+
+                if (AutoPaste)
+                {
+                    var pasted = await _textInjector.PasteTextAsync(cleanedText, RestoreClipboard);
+                    StatusText = pasted
+                        ? "Transcribed and pasted."
+                        : "Transcribed (copied to clipboard — auto-paste blocked).";
+                    StatusPillFlashRequested?.Invoke(pasted ? "Pasted" : "Copied", "#10B981");
+                }
+                else
+                {
+                    Clipboard.SetText(cleanedText);
+                    StatusText = "Transcribed and copied to clipboard.";
+                    StatusPillFlashRequested?.Invoke("Copied", "#10B981");
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"Transcription error: {ex.Message}";
+                StatusPillFlashRequested?.Invoke("Error", "#EF4444");
+            }
+            finally
+            {
+                IsTranscribing = false;
+            }
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshHistoryAsync()
+    {
+        var items = await _historyStore.GetRecentAsync(SearchQuery, 150);
+        History.Clear();
+        foreach (var item in items)
+        {
+            History.Add(item);
+        }
+    }
+
+    [RelayCommand]
+    private void CopyEntry(TranscriptionEntry? entry)
+    {
+        if (entry is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(entry.CleanedText);
+            StatusText = "Copied transcript to clipboard.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Clipboard error: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteEntryAsync(TranscriptionEntry? entry)
+    {
+        if (entry is null)
+        {
+            return;
+        }
+
+        await _historyStore.DeleteAsync(entry.Id);
+        History.Remove(entry);
+        StatusText = "Deleted history entry.";
+    }
+
+    private async Task EnsureModelLoadedAsync()
+    {
+        var modelPath = _modelManager.GetModelPath(SelectedModel.FileName);
+        StatusText = $"Loading {SelectedModel.FileName}...";
+        await _transcriptionEngine.LoadModelAsync(modelPath);
+        var keyName = SelectedHotkey.DisplayName.Replace(" (Hold)", string.Empty);
+        StatusText = $"Ready — hold {keyName} to talk, release to transcribe.";
+        StatusPillHideRequested?.Invoke();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _audioRecorder.Dispose();
+        await _transcriptionEngine.DisposeAsync();
+    }
+}
